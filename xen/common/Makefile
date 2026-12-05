@@ -81,8 +81,10 @@ obj-$(CONFIG_NEEDS_LIBELF) += libelf/
 obj-$(CONFIG_LIBFDT) += libfdt/
 
 obj-$(CONFIG_LIVEPATCH_TRACER) += hypfs-trace.o
+obj-$(CONFIG_LIVEPATCH_TRACER) += function-trace.o
 # Do not generate patchable entries for the tracer functions.
 $(obj)/hypfs-trace.o: CFLAGS-y += -fpatchable-function-entry=0,0
+$(obj)/function-trace.o: CFLAGS-y += -fpatchable-function-entry=0,0
 
 CONF_FILE := $(if $(patsubst /%,,$(KCONFIG_CONFIG)),$(objtree)/)$(KCONFIG_CONFIG)
 $(obj)/config.gz: $(CONF_FILE)
