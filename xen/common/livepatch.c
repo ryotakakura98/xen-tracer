@@ -7,6 +7,7 @@
 #include <xen/elf.h>
 #include <xen/err.h>
 #include <xen/guest_access.h>
+#include <xen/kernel.h>
 #include <xen/keyhandler.h>
 #include <xen/lib.h>
 #include <xen/list.h>
@@ -197,6 +198,76 @@ static const char *cf_check livepatch_symbols_lookup(
 
     return n;
 }
+
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+/* Avoid recursive tracing. */
+static DEFINE_PER_CPU(bool, livepatch_trace_recursing);
+
+void __attribute__((patchable_function_entry(0, 0)))
+livepatch_trace_dispatcher(unsigned long ip, unsigned long parent_ip)
+{
+    const struct payload *data;
+    unsigned int i;
+    const struct livepatch_func *f;
+
+    if ( this_cpu(livepatch_trace_recursing) )
+        return;
+
+    this_cpu(livepatch_trace_recursing) = true;
+
+    rcu_read_lock(&rcu_payload_lock);
+
+    list_for_each_entry_rcu ( data, &payload_list, list )
+    {
+        if ( data->state != LIVEPATCH_STATE_APPLIED || !data->is_trace )
+            continue;
+
+        for ( i = 0; i < data->nfuncs; ++i )
+        {
+            f = &data->funcs[i];
+
+            if ( arch_livepatch_trace_entry((unsigned long)f->old_addr) != ip )
+                continue;
+
+            ASSERT(f->new_addr);
+            ((livepatch_trace_func_t)(unsigned long)f->new_addr)((unsigned long)f->old_addr, parent_ip);
+
+            goto out;
+        }
+    }
+
+out:
+    rcu_read_unlock(&rcu_payload_lock);
+
+    this_cpu(livepatch_trace_recursing) = false;
+}
+
+/* Table of functions whose entries have been reserved for tracing. */
+extern const unsigned long __start_patchable_function_entries[];
+extern const unsigned long __stop_patchable_function_entries[];
+
+bool __attribute__((patchable_function_entry(0, 0)))
+livepatch_is_patchable_trace_entry(unsigned long addr)
+{
+    const unsigned long *p;
+    unsigned long site;
+
+    /* The table contains init functions. Reject them. */
+    if ( !is_active_kernel_text(addr) )
+        return false;
+
+    site = arch_livepatch_trace_entry(addr);
+
+    for ( p = __start_patchable_function_entries;
+          p < __stop_patchable_function_entries; p++ )
+    {
+        if ( *p == site )
+            return true;
+    }
+
+    return false;
+}
+#endif /* CONFIG_PATCHABLE_FUNCTION_ENTRY */
 
 /* Lookup function's old address if not already resolved. */
 static int resolve_old_address(struct livepatch_func *f,
@@ -546,6 +617,9 @@ static int check_patching_sections(const struct livepatch_elf *elf)
 {
     unsigned int i;
     static const char *const names[] = { ELF_LIVEPATCH_FUNC,
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+                                         ELF_LIVEPATCH_TRACES,
+#endif
                                          ELF_LIVEPATCH_LOAD_HOOKS,
                                          ELF_LIVEPATCH_UNLOAD_HOOKS,
                                          ELF_LIVEPATCH_PREAPPLY_HOOK,
@@ -691,7 +765,14 @@ static int prepare_payload(struct payload *payload,
     struct virtual_region *region;
     int rc;
 
-    sec = livepatch_elf_sec_by_name(elf, ELF_LIVEPATCH_FUNC);
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+    sec = livepatch_elf_sec_by_name(elf, ELF_LIVEPATCH_TRACES);
+    payload->is_trace = !!sec;
+
+    if ( !sec )
+#endif
+        sec = livepatch_elf_sec_by_name(elf, ELF_LIVEPATCH_FUNC);
+
     if ( sec )
     {
         if ( !section_ok(elf, sec, sizeof(*payload->funcs)) )
@@ -716,6 +797,15 @@ static int prepare_payload(struct payload *payload,
                 return -EOPNOTSUPP;
             }
 
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+            if ( payload->is_trace && !f->new_addr )
+            {
+                printk(XENLOG_ERR LIVEPATCH "%s: Trace new_addr is NULL\n",
+                       elf->name);
+                return -EINVAL;
+            }
+#endif
+
             /* 'old_addr', 'new_addr', 'new_size' can all be zero. */
             if ( !f->old_size )
             {
@@ -735,6 +825,18 @@ static int prepare_payload(struct payload *payload,
             rc = livepatch_verify_distance(f);
             if ( rc )
                 return rc;
+
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+            if ( payload->is_trace )
+            {
+                if ( !livepatch_is_patchable_trace_entry((unsigned long)f->old_addr) )
+                    return -EINVAL;
+
+                rc = arch_livepatch_verify_trace(f, &payload->fstate[i]);
+                if ( rc )
+                    return rc;
+            }
+#endif
         }
     }
 
@@ -1419,6 +1521,26 @@ static int apply_payload(struct payload *data)
         return rc;
     }
 
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+    /*
+     * Before attaching, verify the reserved NOPs. Make sure that we don't
+     * patch a function that is already patched with regular livepatch.
+     */
+    if ( data->is_trace )
+    {
+        for ( i = 0; i < data->nfuncs; i++ )
+        {
+            rc = arch_livepatch_verify_trace(&data->funcs[i], &data->fstate[i]);
+            if ( rc )
+            {
+                printk(XENLOG_ERR LIVEPATCH "%s: Trace verification failed for function %u: %d\n",
+                       data->name, i, rc);
+                return rc;
+            }
+        }
+    }
+#endif
+
     printk(XENLOG_INFO LIVEPATCH "%s: Applying %u functions\n",
             data->name, data->nfuncs);
 
@@ -1455,7 +1577,13 @@ static int apply_payload(struct payload *data)
             continue;
         }
 
-        arch_livepatch_apply(func, state);
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+        if ( data->is_trace )
+            arch_livepatch_apply_trace(func, state);
+        else
+#endif
+            arch_livepatch_apply(func, state);
+
         state->applied = LIVEPATCH_FUNC_APPLIED;
     }
 
@@ -1477,6 +1605,28 @@ int revert_payload(struct payload *data)
 {
     unsigned int i;
     int rc;
+
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+    /*
+     * Before detaching, verify that the previously installed branch
+     * instruction remains installed in case regular livepatch has
+     * patched the function meanwhile. User may retry after reverting
+     * the conflicting patch.
+     */
+    if ( data->is_trace )
+    {
+        for ( i = 0; i < data->nfuncs; i++ )
+        {
+            rc = arch_livepatch_verify_trace(&data->funcs[i], &data->fstate[i]);
+            if ( rc )
+            {
+                printk(XENLOG_ERR LIVEPATCH "%s: Trace verification failed for function %u: %d\n",
+                       data->name, i, rc);
+                return rc;
+            }
+        }
+    }
+#endif
 
     printk(XENLOG_INFO LIVEPATCH "%s: Reverting\n", data->name);
 
@@ -1504,7 +1654,13 @@ int revert_payload(struct payload *data)
             continue;
         }
 
-        arch_livepatch_revert(func, state);
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+        if ( data->is_trace )
+            arch_livepatch_revert_trace(func, state);
+        else
+#endif
+            arch_livepatch_revert(func, state);
+
         state->applied = LIVEPATCH_FUNC_NOT_APPLIED;
     }
 

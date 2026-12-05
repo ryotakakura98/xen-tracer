@@ -611,6 +611,20 @@ config TRACEBUFFER
 	  to be collected at run time for debugging or performance analysis.
 	  Memory and execution overhead when not active is minimal.
 
+config HAS_PATCHABLE_FUNCTION_ENTRY
+	bool
+
+config PATCHABLE_FUNCTION_ENTRY
+	bool "Livepatch function callbacks"
+	depends on HAS_PATCHABLE_FUNCTION_ENTRY && CC_HAS_PATCHABLE_FUNCTION_ENTRY
+	depends on !GCC_PATCHABLE_FUNCTION_ENTRY_BROKEN
+	depends on LIVEPATCH
+	help
+	  Reserve space at function entries so that livepatch can attach
+	  callbacks using uploaded .livepatch.traces payloads.
+
+	  This support is also used by the HypFS livepatch tracer.
+
 config LLC_COLORING
 	bool "Last Level Cache (LLC) coloring" if EXPERT
 	depends on HAS_LLC_COLORING

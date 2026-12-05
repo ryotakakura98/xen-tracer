@@ -56,6 +56,17 @@ config CC_HAS_MCDC
 	# GCC >= 14, or Clang >= 18
 	def_bool $(cc-option,-fcondition-coverage) || $(cc-option,-fprofile-instr-generate -fcoverage-mapping -fcoverage-mcdc)
 
+# Compiler supports -fpatchable-function-entry.
+config CC_HAS_PATCHABLE_FUNCTION_ENTRY
+	def_bool $(cc-option,-fpatchable-function-entry=0,0)
+
+# Fixed in GCC 11. Clang works properly since its introduction in 10.
+# https://gcc.gnu.org/bugzilla/show_bug.cgi?id=93492
+config GCC_PATCHABLE_FUNCTION_ENTRY_BROKEN
+	bool
+	depends on CC_IS_GCC
+	default y if GCC_VERSION < 110000
+
 # Set code alignment.
 #
 # Allow setting on a boolean basis, and then convert such selection to an
