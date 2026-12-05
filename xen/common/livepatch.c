@@ -7,6 +7,7 @@
 #include <xen/elf.h>
 #include <xen/err.h>
 #include <xen/guest_access.h>
+#include <xen/hypfs-trace.h>
 #include <xen/kernel.h>
 #include <xen/keyhandler.h>
 #include <xen/lib.h>
@@ -50,6 +51,11 @@ static LIST_HEAD(applied_list);
 static unsigned int payload_cnt;
 static unsigned int payload_version = 1;
 
+#ifdef CONFIG_LIVEPATCH_TRACER
+#define LIVEPATCH_TRACE_ON  100
+#define LIVEPATCH_TRACE_OFF 101
+#endif
+
 /* Defines an outstanding patching action. */
 struct livepatch_work
 {
@@ -59,7 +65,7 @@ struct livepatch_work
     struct payload *data;        /* The payload on which to act. */
     volatile bool do_work;       /* Signals work to do. */
     volatile bool ready;         /* Signals all CPUs synchronized. */
-    unsigned int cmd;            /* Action request: LIVEPATCH_ACTION_* */
+    unsigned int cmd;            /* Action request: LIVEPATCH_ACTION_* or LIVEPATCH_TRACE_* */
 };
 
 /* There can be only one outstanding patching action. */
@@ -237,6 +243,9 @@ livepatch_trace_dispatcher(unsigned long ip, unsigned long parent_ip)
     }
 
 out:
+#ifdef CONFIG_LIVEPATCH_TRACER
+    trace_dispatch_callbacks(ip, parent_ip);
+#endif
     rcu_read_unlock(&rcu_payload_lock);
 
     this_cpu(livepatch_trace_recursing) = false;
@@ -1826,6 +1835,28 @@ static void livepatch_do_action(void)
         }
         break;
 
+#ifdef CONFIG_LIVEPATCH_TRACER
+    case LIVEPATCH_TRACE_ON:
+    case LIVEPATCH_TRACE_OFF:
+    {
+        bool applying = livepatch_work.cmd == LIVEPATCH_TRACE_ON;
+
+        rc = applying ? apply_payload(data) : revert_payload(data);
+
+        if ( rc )
+        {
+            printk(XENLOG_ERR LIVEPATCH
+                   "Failed to %s tracer: %d\n", applying ? "attach" : "detach", rc);
+            break;
+        }
+
+        if ( rc == 0 )
+            data->state = applying ? LIVEPATCH_STATE_APPLIED : LIVEPATCH_STATE_CHECKED;
+
+        break;
+    }
+#endif
+
     default:
         rc = -EINVAL; /* Make GCC5 happy. */
         ASSERT_UNREACHABLE();
@@ -1912,6 +1943,70 @@ static int schedule_work(struct payload *data, uint32_t cmd, uint32_t timeout)
     return 0;
 }
 
+#ifdef CONFIG_LIVEPATCH_TRACER
+int livepatch_schedule_trace_on(struct payload *payload, struct livepatch_func *func, unsigned long ip)
+{
+    void *old_addr;
+    int rc;
+
+    spin_lock(&payload_lock);
+    if ( is_work_scheduled(payload) )
+    {
+        rc = -EBUSY;
+        goto out;
+    }
+
+    old_addr = func->old_addr;
+    func->old_addr = (void *)ip;
+
+    payload->rc = -EAGAIN;
+    rc = schedule_work(payload, LIVEPATCH_TRACE_ON, 0);
+    if ( rc )
+    {
+        func->old_addr = old_addr;
+        payload->rc = rc;
+    }
+
+out:
+    spin_unlock(&payload_lock);
+
+    return rc;
+}
+
+int livepatch_schedule_trace_off(struct payload *payload)
+{
+    int rc;
+
+    spin_lock(&payload_lock);
+    if ( is_work_scheduled(payload) )
+    {
+        spin_unlock(&payload_lock);
+        return -EBUSY;
+    }
+
+    payload->rc = -EAGAIN;
+    rc = schedule_work(payload, LIVEPATCH_TRACE_OFF, 0);
+    if ( rc )
+        payload->rc = rc;
+
+    spin_unlock(&payload_lock);
+
+    return rc;
+}
+
+void livepatch_trace_get_status(const struct payload *payload,
+                                struct livepatch_trace_status *status)
+{
+    spin_lock(&payload_lock);
+    status->pending = is_work_scheduled(payload);
+    status->state = payload->state;
+    status->rc = payload->rc;
+    status->installed_ip = status->state == LIVEPATCH_STATE_APPLIED
+                           ? (unsigned long)payload->funcs[0].old_addr : 0;
+    spin_unlock(&payload_lock);
+}
+#endif /* CONFIG_LIVEPATCH_TRACER */
+
 static void cf_check tasklet_fn(void *unused)
 {
     this_cpu(work_to_do) = 1;
@@ -1950,6 +2045,10 @@ static void noinline do_livepatch_work(void)
             ACTION(APPLY),
             ACTION(REVERT),
             ACTION(REPLACE),
+#ifdef CONFIG_LIVEPATCH_TRACER
+            [LIVEPATCH_TRACE_ON] = "TRACE_ON",
+            [LIVEPATCH_TRACE_OFF] = "TRACE_OFF",
+#endif
     };
 #undef ACTION
     unsigned int cpu = smp_processor_id();

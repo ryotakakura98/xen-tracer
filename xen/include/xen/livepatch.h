@@ -147,6 +147,11 @@ struct payload;
 int revert_payload(struct payload *data);
 void revert_payload_tail(struct payload *data);
 
+int livepatch_schedule_trace_on(struct payload *payload,
+                                struct livepatch_func *func,
+                                unsigned long ip);
+int livepatch_schedule_trace_off(struct payload *payload);
+
 #else /* !CONFIG_LIVEPATCH */
 
 static inline int livepatch_op(struct xen_sysctl_livepatch_op *op)

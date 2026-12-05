@@ -625,6 +625,17 @@ config PATCHABLE_FUNCTION_ENTRY
 
 	  This support is also used by the HypFS livepatch tracer.
 
+config LIVEPATCH_TRACER
+	bool "Livepatch Tracer"
+	depends on HAS_PATCHABLE_FUNCTION_ENTRY && CC_HAS_PATCHABLE_FUNCTION_ENTRY
+	depends on !GCC_PATCHABLE_FUNCTION_ENTRY_BROKEN
+	depends on LIVEPATCH && HYPFS
+	select PATCHABLE_FUNCTION_ENTRY
+	help
+	  Enable dynamic tracers. Tracers attach/detach their callback functions
+	  using the livepatch infrastructure. The user can select the tracer and
+	  the target function through the HypFS interface exposed as /tracing.
+
 config LLC_COLORING
 	bool "Last Level Cache (LLC) coloring" if EXPERT
 	depends on HAS_LLC_COLORING
