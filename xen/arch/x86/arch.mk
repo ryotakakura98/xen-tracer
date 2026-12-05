@@ -129,6 +129,9 @@ endif
 # Set up the assembler include path properly for older toolchains.
 CFLAGS += -Wa,-I$(objtree)/include -Wa,-I$(srctree)/include
 
+# Reserve entries for livepatch tracing
+CFLAGS-$(CONFIG_PATCHABLE_FUNCTION_ENTRY) += -fpatchable-function-entry=5
+
 # The GNU assembler will interpret '/' as a comment start marker instead of a
 # divide for some ELF targets.  Pass --divide when when available to signal '/'
 # is always used as an operator in assembly.

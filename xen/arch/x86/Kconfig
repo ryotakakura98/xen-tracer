@@ -27,6 +27,7 @@ config X86
 	select HAS_KEXEC
 	select HAS_NS16550
 	select HAS_PASSTHROUGH
+	select HAS_PATCHABLE_FUNCTION_ENTRY
 	select HAS_PCI
 	select HAS_PCI_MSI
 	select HAS_PIRQ
