@@ -14,6 +14,8 @@
 #include <asm/bitops.h>
 #include <asm/insn.h>
 
+extern void livepatch_trace_caller(void);
+
 void arch_livepatch_apply(const struct livepatch_func *func,
                           struct livepatch_fstate *state)
 {
@@ -491,6 +493,83 @@ int arch_livepatch_perform_rela(struct livepatch_elf *elf,
            elf->name, base->name);
     return -EINVAL;
 }
+
+#ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+unsigned long __attribute__((patchable_function_entry(0, 0)))
+arch_livepatch_trace_entry(unsigned long addr)
+{
+    return addr;
+}
+
+/*
+ * Make sure the patch site is in the expected state.
+ * When patching, expect two NOPs.
+ * When unpatching, expect MOV x9, lr followed by the installed BL.
+ */
+int arch_livepatch_verify_trace(const struct livepatch_func *trace,
+                                const struct livepatch_fstate *state)
+{
+    unsigned long site = (unsigned long)trace->old_addr;
+    uint32_t insns[2];
+    uint32_t expected[2];
+
+    expected[1] = aarch64_insn_gen_branch_imm(site + ARCH_PATCH_INSN_SIZE,
+                                              (unsigned long)livepatch_trace_caller,
+                                              AARCH64_INSN_BRANCH_LINK);
+
+    /* Make sure the trampoline is within the range */
+    if ( expected[1] == AARCH64_BREAK_FAULT )
+        return -EOVERFLOW;
+
+    memcpy(insns, (const void *)site, sizeof(insns));
+
+    if ( state->applied == LIVEPATCH_FUNC_APPLIED )
+        expected[0] = aarch64_insn_gen_move_reg(9, 30); /* MOV x9, lr */
+    else
+    {
+        expected[0] = aarch64_insn_gen_nop();
+        expected[1] = aarch64_insn_gen_nop();
+    }
+
+    if ( memcmp(insns, expected, sizeof(insns)) )
+        return -EINVAL;
+
+    return 0;
+}
+
+void arch_livepatch_apply_trace(const struct livepatch_func *trace,
+                                struct livepatch_fstate *state)
+{
+    uint32_t *new_ptr = trace->old_addr - (void *)_start + vmap_of_xen_text;
+    uint32_t insns[2];
+
+    /* The patch site is same as the function entry */
+    state->patch_offset = 0;
+
+    insns[0] = aarch64_insn_gen_move_reg(9, 30); /* MOV x9, lr */
+    insns[1] = aarch64_insn_gen_branch_imm((unsigned long)trace->old_addr + ARCH_PATCH_INSN_SIZE,
+                                           (unsigned long)livepatch_trace_caller,
+                                           AARCH64_INSN_BRANCH_LINK);
+
+    /* Save the original instructions before overwriting them */
+    memcpy(state->insn_buffer, trace->old_addr, sizeof(insns));
+
+    memcpy(new_ptr, insns, sizeof(insns));
+    clean_and_invalidate_dcache_va_range(new_ptr, sizeof(insns));
+}
+
+void arch_livepatch_revert_trace(const struct livepatch_func *trace,
+                                struct livepatch_fstate *state)
+{
+    void *new_ptr = trace->old_addr + state->patch_offset
+                    - (void *)_start + vmap_of_xen_text;
+    unsigned int len = 2 * sizeof(uint32_t);
+
+    /* Restore the saved instructions */
+    memcpy(new_ptr, state->insn_buffer, len);
+    clean_and_invalidate_dcache_va_range(new_ptr, len);
+}
+#endif /* CONFIG_PATCHABLE_FUNCTION_ENTRY */
 
 /*
  * Local variables:
