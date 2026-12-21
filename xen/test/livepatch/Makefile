@@ -141,6 +141,10 @@ extra-y += xen_expectations_fail.livepatch
 xen_expectations_fail-objs := xen_expectations_fail.o xen_hello_world_func.o note.o xen_note.o
 
 
+
+extra-y += xen_tracer_demo.livepatch
+xen_tracer_demo-objs := xen_tracer_demo.o note.o xen_note.o
+
 quiet_cmd_livepatch = LD      $@
 define cmd_livepatch
     $(LD) $(XEN_LDFLAGS) $(build_id_linker) -r -o $@ $(real-prereqs); \

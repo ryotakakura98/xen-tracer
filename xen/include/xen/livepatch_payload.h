@@ -56,6 +56,7 @@ struct payload {
     struct livepatch_fstate *fstate;     /* State of patched/traced functions. */
     unsigned int nfuncs;                 /* Nr of functions to patch or trace. */
     bool is_trace;                       /* Is a trace payload. */
+    struct tracer *tracer;               /* Tracer callbacks for livepatch tracing */
     const struct livepatch_symbol *symtab; /* All symbols. */
     const char *strtab;                  /* Pointer to .strtab. */
     struct virtual_region region;        /* symbol, bug.frame patching and

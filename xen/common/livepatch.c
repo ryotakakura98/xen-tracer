@@ -336,6 +336,11 @@ static void free_payload_data(struct payload *payload)
 
     /* fstate gets allocated strictly after move_payload. */
     XFREE(payload->fstate);
+
+#ifdef CONFIG_LIVEPATCH_TRACER
+    free_tracer(payload->tracer);
+    payload->tracer = NULL;
+#endif
 }
 
 /*
@@ -629,6 +634,9 @@ static int check_patching_sections(const struct livepatch_elf *elf)
 #ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
                                          ELF_LIVEPATCH_TRACES,
 #endif
+#ifdef CONFIG_LIVEPATCH_TRACER
+                                         ELF_LIVEPATCH_TRACER,
+#endif
                                          ELF_LIVEPATCH_LOAD_HOOKS,
                                          ELF_LIVEPATCH_UNLOAD_HOOKS,
                                          ELF_LIVEPATCH_PREAPPLY_HOOK,
@@ -775,6 +783,19 @@ static int prepare_payload(struct payload *payload,
     int rc;
 
 #ifdef CONFIG_PATCHABLE_FUNCTION_ENTRY
+#ifdef CONFIG_LIVEPATCH_TRACER
+    sec = livepatch_elf_sec_by_name(elf, ELF_LIVEPATCH_TRACER);
+    if ( sec )
+    {
+        if ( !section_ok(elf, sec, sizeof(*payload->tracer)) )
+            return -EINVAL;
+
+        rc = prepare_tracer(sec->addr, &payload->tracer);
+        if ( rc )
+            return rc;
+    }
+#endif
+
     sec = livepatch_elf_sec_by_name(elf, ELF_LIVEPATCH_TRACES);
     payload->is_trace = !!sec;
 
@@ -1240,6 +1261,10 @@ static void free_payload(struct payload *data)
     ASSERT(spin_is_locked(&payload_lock));
     unregister_virtual_region(&data->region);
     list_del_rcu(&data->list);
+#ifdef CONFIG_LIVEPATCH_TRACER
+    if ( data->tracer )
+        unregister_uploaded_tracer(data->tracer);
+#endif
     rcu_barrier();
     payload_cnt--;
     payload_version++;
@@ -1341,6 +1366,10 @@ static int livepatch_upload(struct xen_sysctl_livepatch_upload *upload)
 
         register_virtual_region(&data->region);
         list_add_tail_rcu(&data->list, &payload_list);
+#ifdef CONFIG_LIVEPATCH_TRACER
+        if ( data->tracer )
+            register_uploaded_tracer(data->tracer);
+#endif
         payload_cnt++;
         payload_version++;
     }

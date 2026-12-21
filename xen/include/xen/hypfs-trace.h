@@ -48,6 +48,10 @@ int __init trace_register_tracer(struct tracer *tracer);
 int trace_register_callback(livepatch_trace_func_t callback);
 int trace_unregister_callback(livepatch_trace_func_t callback);
 void trace_dispatch_callbacks(unsigned long ip, unsigned long parent_ip);
+int prepare_tracer(const struct tracer *new, struct tracer **result);
+void register_uploaded_tracer(struct tracer *tr);
+void unregister_uploaded_tracer(struct tracer *tr);
+void free_tracer(struct tracer *tr);
 
 void livepatch_trace_get_status(const struct payload *payload,
                                 struct livepatch_trace_status *status);

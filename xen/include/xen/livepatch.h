@@ -27,6 +27,7 @@ struct xen_sysctl_livepatch_op;
 /* ELF payload special section names. */
 #define ELF_LIVEPATCH_FUNC        ".livepatch.funcs"
 #define ELF_LIVEPATCH_TRACES      ".livepatch.traces"
+#define ELF_LIVEPATCH_TRACER     ".livepatch.tracer"
 #define ELF_LIVEPATCH_DEPENDS     ".livepatch.depends"
 #define ELF_LIVEPATCH_XEN_DEPENDS ".livepatch.xen_depends"
 #define ELF_BUILD_ID_NOTE         ".note.gnu.build-id"

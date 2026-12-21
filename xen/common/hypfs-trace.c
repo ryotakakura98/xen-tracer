@@ -826,6 +826,52 @@ static const struct hypfs_funcs trace_funcs = {
 
 static HYPFS_VARSIZE_INIT(trace, XEN_HYPFS_TYPE_STRING, "trace", sizeof("0\n"), &trace_funcs);
 
+int prepare_tracer(const struct tracer *new, struct tracer **result)
+{
+    struct tracer *tr;
+
+    if ( !new->name )
+        return -EINVAL;
+
+    if ( trace_find_tracer(new->name) )
+        return -EEXIST;
+
+    tr = xzalloc(struct tracer);
+
+    if ( !tr )
+        return -ENOMEM;
+
+    tr->name = new->name;
+    tr->enter = new->enter;
+    tr->exit = new->exit;
+    tr->init = new->init;
+    tr->reset = new->reset;
+    tr->start = new->start;
+    tr->stop = new->stop;
+    tr->clear_trace = new->clear_trace;
+    tr->get_trace_size = new->get_trace_size;
+    tr->print_trace = new->print_trace;
+
+    *result = tr;
+
+    return 0;
+}
+
+void register_uploaded_tracer(struct tracer *new)
+{
+    list_add_tail(&new->list, &tracer_list);
+}
+
+void unregister_uploaded_tracer(struct tracer *tr)
+{
+    list_del(&tr->list);
+}
+
+void free_tracer(struct tracer *tr)
+{
+    xfree(tr);
+}
+
 int __init trace_register_tracer(struct tracer *tracer)
 {
     if ( !tracer->name )
